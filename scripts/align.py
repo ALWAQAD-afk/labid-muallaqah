@@ -99,6 +99,30 @@ def get_audio_duration(audio_path: Path) -> float:
     return float(out)
 
 
+def decode_audio_ffmpeg(audio_path: Path, sample_rate: int = 16000):
+    import numpy as np
+
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-i",
+        str(audio_path),
+        "-f",
+        "f32le",
+        "-ac",
+        "1",
+        "-acodec",
+        "pcm_f32le",
+        "-ar",
+        str(sample_rate),
+        "pipe:1",
+    ]
+    raw = subprocess.check_output(cmd)
+    return np.frombuffer(raw, dtype=np.float32)
+
+
 def transcribe_words(
     audio_path: Path,
     model_size: str,
@@ -110,9 +134,12 @@ def transcribe_words(
     print(f"[align] Loading faster-whisper model={model_size} (int8, threads={cpu_threads})...", flush=True)
     model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
 
-    print(f"[align] Transcribing {audio_path} with word timestamps...", flush=True)
+    print(f"[align] Decoding {audio_path} to 16kHz mono float32 via FFmpeg...", flush=True)
+    audio_np = decode_audio_ffmpeg(audio_path, sample_rate=16000)
+
+    print(f"[align] Transcribing {len(audio_np) / 16000:.2f}s of audio with word timestamps...", flush=True)
     segments, info = model.transcribe(
-        str(audio_path),
+        audio_np,
         language="ar",
         beam_size=5,
         word_timestamps=True,
