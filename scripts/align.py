@@ -58,15 +58,15 @@ class Verse:
         return normalize_arabic(self.full_text)
 
 
-def bg_for_verse(index: int) -> int:
-    if index <= 21:
-        return 1
-    if index <= 53:
-        return 2
-    return 3
+def bg_for_verse(index: int, sections: List[dict]) -> int:
+    for sec_idx, sec in enumerate(sections, 1):
+        if int(sec["from"]) <= index <= int(sec["to"]):
+            return sec_idx
+    return len(sections) if sections else 1
 
 
-def parse_verses(path: Path) -> List[Verse]:
+def parse_verses(path: Path, sections: Optional[List[dict]] = None) -> List[Verse]:
+    sections = sections or [{"from": 1, "to": 9999}]
     verses: List[Verse] = []
     for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
@@ -78,7 +78,7 @@ def parse_verses(path: Path) -> List[Verse]:
         idx = int(m.group(1))
         h1 = m.group(2).strip()
         h2 = m.group(3).strip()
-        verses.append(Verse(index=idx, hemistich1=h1, hemistich2=h2, bg=bg_for_verse(idx)))
+        verses.append(Verse(index=idx, hemistich1=h1, hemistich2=h2, bg=bg_for_verse(idx, sections)))
     if not verses:
         raise ValueError(f"No verses found in {path}")
     return verses
@@ -388,41 +388,59 @@ def write_srt(timings: List[dict], path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Align Mu'allaqat Labid verses with audio.")
-    parser.add_argument("--verses", type=Path, default=Path("assets/verses.txt"))
-    parser.add_argument("--audio", type=Path, default=Path("assets/audio.opus"))
-    parser.add_argument("--out-json", type=Path, default=Path("out/timings.json"))
-    parser.add_argument("--out-srt", type=Path, default=Path("out/verses.srt"))
+    parser = argparse.ArgumentParser(description="Align Mu'allaqat verses with audio recitation.")
+    parser.add_argument("--poem", type=str, default="labid", help="Poem slug under poems/<slug>/")
+    parser.add_argument("--poems-dir", type=Path, default=Path("poems"))
+    parser.add_argument("--verses", type=Path, default=None)
+    parser.add_argument("--audio", type=Path, default=None)
+    parser.add_argument("--out-json", type=Path, default=None)
+    parser.add_argument("--out-srt", type=Path, default=None)
     parser.add_argument("--model", type=str, default="medium", help="faster-whisper model (small, medium, etc.)")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 4)
     args = parser.parse_args()
 
-    args.out_json.parent.mkdir(parents=True, exist_ok=True)
-    args.out_srt.parent.mkdir(parents=True, exist_ok=True)
+    poem_dir = args.poems_dir / args.poem
+    manifest_path = poem_dir / "poem.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"Poem manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    verses = parse_verses(args.verses)
-    duration = get_audio_duration(args.audio)
-    print(f"[align] Loaded {len(verses)} verses; audio duration = {duration:.2f}s", flush=True)
+    verses_path = args.verses or (poem_dir / manifest.get("verses", "verses.txt"))
+    audio_path = args.audio or (poem_dir / manifest.get("audio", "audio.opus"))
+    out_dir = Path("out") / args.poem
+    out_json = args.out_json or (out_dir / "timings.json")
+    out_srt = args.out_srt or (out_dir / "verses.srt")
+
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_srt.parent.mkdir(parents=True, exist_ok=True)
+
+    sections = manifest.get("sections", [])
+    verses = parse_verses(verses_path, sections=sections)
+    duration = get_audio_duration(audio_path)
+    print(f"[align:{args.poem}] Loaded {len(verses)} verses; audio duration = {duration:.2f}s", flush=True)
 
     initial_prompt = " ".join(v.full_text for v in verses[:4])
-    asr_words = transcribe_words(args.audio, args.model, args.threads, initial_prompt)
+    asr_words = transcribe_words(audio_path, args.model, args.threads, initial_prompt)
     aligned = align_verses_to_words(verses, asr_words, duration)
 
     payload = {
-        "title": "معلّقة لبيد بن ربيعة العامري",
-        "audio": str(args.audio),
+        "slug": manifest.get("slug", args.poem),
+        "title": manifest.get("title", args.poem),
+        "poet": manifest.get("poet", ""),
+        "narration": manifest.get("narration", ""),
+        "audio": str(audio_path),
         "duration": round(duration, 3),
         "model": args.model,
         "verse_count": len(aligned),
         "verses": aligned,
     }
-    args.out_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    write_srt(aligned, args.out_srt)
+    out_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_srt(aligned, out_srt)
 
     avg_conf = sum(v["confidence"] for v in aligned) / len(aligned)
     low_conf = [v["index"] for v in aligned if v["confidence"] < 0.35]
-    print(f"[align] Saved {args.out_json} and {args.out_srt}", flush=True)
-    print(f"[align] Average confidence: {avg_conf:.2f}; low-confidence verses (<0.35): {low_conf}", flush=True)
+    print(f"[align:{args.poem}] Saved {out_json} and {out_srt}", flush=True)
+    print(f"[align:{args.poem}] Average confidence: {avg_conf:.2f}; low-confidence verses (<0.35): {low_conf}", flush=True)
 
 
 if __name__ == "__main__":

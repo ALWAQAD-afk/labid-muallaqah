@@ -1,0 +1,15 @@
+{
+  "slug": "example-poet",
+  "title": "معلّقة ...",
+  "poet": "اسم الشاعر",
+  "narration": "الرواية المعتمدة",
+  "opening": "مطلع المعلّقة",
+  "verse_count": 0,
+  "status": "planned",
+  "audio": "audio.opus",
+  "verses": "verses.txt",
+  "sections": [
+    { "from": 1, "to": 30, "bg": "bg1.jpg", "darken": 0.50 },
+    { "from": 31, "to": 60, "bg": "bg2.jpg", "darken": 0.50 }
+  ]
+}

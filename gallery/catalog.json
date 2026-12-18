@@ -1,0 +1,101 @@
+{
+  "repo": "ALWAQAD-afk/labid-muallaqah",
+  "title": "معرض المعلّقات العشر",
+  "subtitle": "إنتاج آلي للمعلّقات العربية بدقة 1080p بخط Scheherazade New وتشكيل كامل ومزامنة صوتية",
+  "poems": [
+    {
+      "slug": "labid",
+      "title": "معلّقة لبيد بن ربيعة العامري",
+      "poet": "لبيد بن ربيعة العامري",
+      "narration": "رواية الأصمعي",
+      "opening": "عَفَتِ الدِّيَارُ مَحَلُّهَا فَمُقَامُهَا",
+      "verse_count": 88,
+      "status": "ready",
+      "release_tag": "poem-labid",
+      "video_asset": "labid_1080p.mp4",
+      "srt_asset": "labid_verses.srt",
+      "timings_asset": "labid_timings.json"
+    },
+    {
+      "slug": "imru-al-qais",
+      "title": "معلّقة امرئ القيس",
+      "poet": "امرؤ القيس بن حُجر الكندي",
+      "narration": "قيد الإعداد",
+      "opening": "قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ",
+      "verse_count": 81,
+      "status": "planned"
+    },
+    {
+      "slug": "tarafah",
+      "title": "معلّقة طرفة بن العبد",
+      "poet": "طرفة بن العبد البكري",
+      "narration": "قيد الإعداد",
+      "opening": "لِخَوْلَةَ أَطْلَالٌ بِبُرْقَةِ ثَهْمَدِ",
+      "verse_count": 103,
+      "status": "planned"
+    },
+    {
+      "slug": "zuhayr",
+      "title": "معلّقة زهير بن أبي سلمى",
+      "poet": "زهير بن أبي سلمى المزني",
+      "narration": "قيد الإعداد",
+      "opening": "أَمِنْ أُمِّ أَوْفَى دِمْنَةٌ لَمْ تَكَلَّمِ",
+      "verse_count": 62,
+      "status": "planned"
+    },
+    {
+      "slug": "amr-ibn-kulthum",
+      "title": "معلّقة عمرو بن كلثوم",
+      "poet": "عمرو بن كلثوم التغلبي",
+      "narration": "قيد الإعداد",
+      "opening": "أَلَا هُبِّي بِصَحْنِكِ فَاصْبَحِينَا",
+      "verse_count": 100,
+      "status": "planned"
+    },
+    {
+      "slug": "antarah",
+      "title": "معلّقة عنترة بن شداد",
+      "poet": "عنترة بن شداد العبسي",
+      "narration": "قيد الإعداد",
+      "opening": "هَلْ غَادَرَ الشُّعَرَاءُ مِنْ مُتَرَدَّمِ",
+      "verse_count": 79,
+      "status": "planned"
+    },
+    {
+      "slug": "al-harith",
+      "title": "معلّقة الحارث بن حلزة",
+      "poet": "الحارث بن حلزة اليشكري",
+      "narration": "قيد الإعداد",
+      "opening": "آذَنَتْنَا بِبَيْنِهَا أَسْمَاءُ",
+      "verse_count": 82,
+      "status": "planned"
+    },
+    {
+      "slug": "al-asha",
+      "title": "معلّقة الأعشى",
+      "poet": "ميمون بن قيس (الأعشى)",
+      "narration": "قيد الإعداد",
+      "opening": "وَدِّعْ هُرَيْرَةَ إِنَّ الرَّكْبَ مُرْتَحِلُ",
+      "verse_count": 66,
+      "status": "planned"
+    },
+    {
+      "slug": "al-nabighah",
+      "title": "معلّقة النابغة الذبياني",
+      "poet": "زياد بن معاوية (النابغة الذبياني)",
+      "narration": "قيد الإعداد",
+      "opening": "يَا دَارَ مَيَّةَ بِالْعَلْيَاءِ فَالسَّنَدِ",
+      "verse_count": 50,
+      "status": "planned"
+    },
+    {
+      "slug": "abid",
+      "title": "معلّقة عبيد بن الأبرص",
+      "poet": "عبيد بن الأبرص الأسدي",
+      "narration": "قيد الإعداد",
+      "opening": "أَقْفَرَ مِنْ أَهْلِهِ مَلْحُوبُ",
+      "verse_count": 48,
+      "status": "planned"
+    }
+  ]
+}

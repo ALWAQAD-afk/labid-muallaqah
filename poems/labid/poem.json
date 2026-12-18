@@ -1,0 +1,16 @@
+{
+  "slug": "labid",
+  "title": "معلّقة لبيد بن ربيعة العامري",
+  "poet": "لبيد بن ربيعة العامري",
+  "narration": "رواية الأصمعي",
+  "opening": "عَفَتِ الدِّيَارُ مَحَلُّهَا فَمُقَامُهَا",
+  "verse_count": 88,
+  "status": "ready",
+  "audio": "audio.opus",
+  "verses": "verses.txt",
+  "sections": [
+    { "from": 1, "to": 21, "bg": "bg1.jpg", "darken": 0.50 },
+    { "from": 22, "to": 53, "bg": "bg2.jpg", "darken": 0.55 },
+    { "from": 54, "to": 88, "bg": "bg3.jpg", "darken": 0.30 }
+  ]
+}

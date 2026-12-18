@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>معرض المعلّقات العشر</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Scheherazade+New:wght@400;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f0e0d;
+      --surface: #181614;
+      --border: rgba(242, 236, 225, 0.12);
+      --ivory: #F2ECE1;
+      --muted: rgba(242, 236, 225, 0.62);
+      --accent: #C8A26A;
+      --ready-bg: rgba(111, 178, 127, 0.14);
+      --ready-fg: #8FD49E;
+      --planned-bg: rgba(242, 236, 225, 0.07);
+      --planned-fg: rgba(242, 236, 225, 0.55);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #1d1915 0%, var(--bg) 60%);
+      color: var(--ivory);
+      font-family: "Scheherazade New", serif;
+      line-height: 1.8;
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 48px 20px 80px;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 48px;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      font-size: clamp(2.2rem, 5vw, 3.2rem);
+      font-weight: 700;
+      margin: 0 0 8px;
+      letter-spacing: 0.01em;
+    }
+    header p {
+      color: var(--muted);
+      font-size: 1.25rem;
+      margin: 0;
+    }
+    h2 {
+      font-size: 1.7rem;
+      color: var(--accent);
+      margin: 40px 0 18px;
+      font-weight: 700;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .card:hover {
+      border-color: rgba(200, 162, 106, 0.45);
+      transform: translateY(-2px);
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .card-title {
+      font-size: 1.55rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .badge {
+      font-size: 0.9rem;
+      padding: 2px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge.ready { background: var(--ready-bg); color: var(--ready-fg); }
+    .badge.planned { background: var(--planned-bg); color: var(--planned-fg); }
+    .opening {
+      font-size: 1.35rem;
+      color: var(--ivory);
+      margin: 8px 0 12px;
+      opacity: 0.92;
+    }
+    .meta {
+      font-size: 1rem;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 1rem;
+      border: 1px solid var(--border);
+      color: var(--ivory);
+      background: rgba(242, 236, 225, 0.05);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn.primary {
+      background: rgba(200, 162, 106, 0.18);
+      border-color: rgba(200, 162, 106, 0.55);
+      color: var(--ivory);
+    }
+    .btn:hover {
+      background: rgba(200, 162, 106, 0.28);
+      border-color: var(--accent);
+    }
+    footer {
+      text-align: center;
+      margin-top: 64px;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1 id="page-title">معرض المعلّقات العشر</h1>
+      <p id="page-subtitle">إنتاج آلي للمعلّقات العربية بدقة 1080p بخط Scheherazade New وتشكيل كامل ومزامنة صوتية</p>
+    </header>
+
+    <section>
+      <h2>المعلّقات الجاهزة (الإصدارات)</h2>
+      <div id="ready-grid" class="grid"></div>
+    </section>
+
+    <section>
+      <h2>بقية المعلّقات (قيد الإعداد)</h2>
+      <div id="planned-grid" class="grid"></div>
+    </section>
+
+    <footer>
+      تصيير آلي عبر <a id="repo-link" href="https://github.com/ALWAQAD-afk/labid-muallaqah" target="_blank" rel="noopener">GitHub Actions &amp; Releases</a>
+    </footer>
+  </div>
+
+  <script>
+    fetch("./catalog.json")
+      .then((r) => r.json())
+      .then((data) => {
+        document.getElementById("page-title").textContent = data.title;
+        document.getElementById("page-subtitle").textContent = data.subtitle;
+        const repoUrl = `https://github.com/${data.repo}`;
+        document.getElementById("repo-link").href = repoUrl;
+
+        const readyGrid = document.getElementById("ready-grid");
+        const plannedGrid = document.getElementById("planned-grid");
+
+        data.poems.forEach((p) => {
+          const isReady = p.status === "ready";
+          const card = document.createElement("article");
+          card.className = "card";
+
+          let actionsHtml = "";
+          if (isReady && p.release_tag) {
+            const relBase = `${repoUrl}/releases/download/${p.release_tag}`;
+            const relPage = `${repoUrl}/releases/tag/${p.release_tag}`;
+            actionsHtml = `
+              <div class="actions">
+                <a class="btn primary" href="${relBase}/${p.video_asset}">تحميل الفيديو 1080p</a>
+                <a class="btn" href="${relBase}/${p.srt_asset}">ملف SRT</a>
+                <a class="btn" href="${relBase}/${p.timings_asset}">التوقيتات JSON</a>
+                <a class="btn" href="${relPage}" target="_blank" rel="noopener">صفحة الإصدار</a>
+              </div>`;
+          }
+
+          card.innerHTML = `
+            <div>
+              <div class="card-head">
+                <h3 class="card-title">${p.title}</h3>
+                <span class="badge ${isReady ? "ready" : "planned"}">${isReady ? "جاهزة" : "قيد الإعداد"}</span>
+              </div>
+              <div class="opening">«${p.opening}»</div>
+              <div class="meta">${p.poet} &middot; ${p.verse_count} بيتًا &middot; ${p.narration}</div>
+            </div>
+            ${actionsHtml}
+          `;
+          (isReady ? readyGrid : plannedGrid).appendChild(card);
+        });
+      });
+  </script>
+</body>
+</html>

@@ -1,8 +1,13 @@
-name: Render Mu'allaqat Labid (1080p)
+name: Render Mu'allaqah (1080p) & Publish Release
 
 on:
   workflow_dispatch:
     inputs:
+      poem:
+        description: "Poem slug under poems/<slug>/ (e.g. labid, imru-al-qais)"
+        required: true
+        default: "labid"
+        type: string
       whisper_model:
         description: "faster-whisper model for alignment"
         required: false
@@ -25,13 +30,25 @@ on:
         default: "25"
         type: string
       skip_align:
-        description: "Skip Whisper alignment and use assets/timings.json if present"
+        description: "Skip Whisper alignment and use poems/<slug>/timings.json if present"
         required: false
         default: false
+        type: boolean
+      publish_release:
+        description: "Create or update a GitHub Release (tag: poem-<slug>)"
+        required: false
+        default: true
         type: boolean
   push:
     branches:
       - main
+    paths:
+      - "poems/**"
+      - "scripts/**"
+      - ".github/workflows/render.yml"
+
+permissions:
+  contents: write
 
 jobs:
   build-video:
@@ -41,6 +58,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Resolve target poem slug
+        id: target
+        run: |
+          if [ -n "${{ inputs.poem }}" ]; then
+            SLUG="${{ inputs.poem }}"
+          else
+            # Detect changed poem folder on push, fallback to labid
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -E '^poems/[^/]+/' | grep -v '^poems/_template/' | cut -d/ -f2 | head -n1 || true)
+            SLUG="${CHANGED:-labid}"
+          fi
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "Target poem slug: $SLUG"
+          test -f "poems/$SLUG/poem.json"
 
       - name: Install FFmpeg, PangoCairo (HarfBuzz/FriBidi), and system deps
         run: |
@@ -84,40 +117,90 @@ jobs:
 
       - name: Align verses with audio (timings.json + verses.srt)
         run: |
-          mkdir -p out
-          if [ "${{ inputs.skip_align }}" = "true" ] && [ -f "assets/timings.json" ]; then
-            echo "Using pre-edited assets/timings.json (skipping Whisper alignment)."
-            cp assets/timings.json out/timings.json
+          SLUG="${{ steps.target.outputs.slug }}"
+          mkdir -p "out/$SLUG"
+          if [ "${{ inputs.skip_align }}" = "true" ] && [ -f "poems/$SLUG/timings.json" ]; then
+            echo "Using pre-edited poems/$SLUG/timings.json (skipping Whisper alignment)."
+            cp "poems/$SLUG/timings.json" "out/$SLUG/timings.json"
           else
             python3 scripts/align.py \
-              --verses assets/verses.txt \
-              --audio assets/audio.opus \
-              --out-json out/timings.json \
-              --out-srt out/verses.srt \
+              --poem "$SLUG" \
               --model "${{ inputs.whisper_model || 'medium' }}"
           fi
 
       - name: Render 1080p video with FFmpeg (-tune stillimage)
         run: |
+          SLUG="${{ steps.target.outputs.slug }}"
           python3 scripts/render.py \
-            --timings out/timings.json \
-            --audio assets/audio.opus \
-            --assets-dir assets \
-            --out-video out/labid_muallaqah_1080p.mp4 \
-            --preview-dir out/previews \
+            --poem "$SLUG" \
             --fps "${{ inputs.fps || '24' }}" \
             --crf "${{ inputs.crf || '25' }}" \
             --fade-sec 0.5 \
             --bg-xfade-sec 1.5
-          ls -lh out/ out/previews/
+          ls -lh "out/$SLUG/" "out/$SLUG/previews/"
 
       - name: Upload video, timings, SRT, and previews as Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: labid-muallaqah-1080p
+          name: ${{ steps.target.outputs.slug }}-1080p
           path: |
-            out/labid_muallaqah_1080p.mp4
-            out/timings.json
-            out/verses.srt
-            out/previews/*.png
+            out/${{ steps.target.outputs.slug }}/${{ steps.target.outputs.slug }}_1080p.mp4
+            out/${{ steps.target.outputs.slug }}/timings.json
+            out/${{ steps.target.outputs.slug }}/verses.srt
+            out/${{ steps.target.outputs.slug }}/previews/*.png
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLUG: ${{ steps.target.outputs.slug }}
+        run: |
+          TAG="poem-$SLUG"
+
+          # Copy slug-prefixed metadata files for clean Release asset names
+          cp "out/$SLUG/timings.json" "out/$SLUG/${SLUG}_timings.json"
+          if [ -f "out/$SLUG/verses.srt" ]; then
+            cp "out/$SLUG/verses.srt" "out/$SLUG/${SLUG}_verses.srt"
+          fi
+
+          python3 - <<'PY' > "out/$SLUG/release_notes.md"
+          import json, os
+          from pathlib import Path
+
+          slug = os.environ["SLUG"]
+          m = json.loads(Path(f"poems/{slug}/poem.json").read_text(encoding="utf-8"))
+          t = json.loads(Path(f"out/{slug}/timings.json").read_text(encoding="utf-8"))
+          avg_conf = sum(v.get("confidence", 0) for v in t["verses"]) / max(1, len(t["verses"]))
+
+          print(f"## {m['title']}")
+          print()
+          print(f"- **الشاعر:** {m.get('poet', '')}")
+          print(f"- **الرواية:** {m.get('narration', '')}")
+          print(f"- **المطلع:** «{m.get('opening', '')}»")
+          print(f"- **عدد الأبيات:** {t['verse_count']} بيتًا")
+          print(f"- **المدة:** {int(t['duration'] // 60):02d}:{int(t['duration'] % 60):02d}")
+          print(f"- **متوسط دقة المزامنة:** {avg_conf * 100:.1f}%")
+          print("- **المواصفات:** 1920×1080 (H.264 `-tune stillimage`) · خط `Scheherazade New` عبر `PangoCairo`")
+          PY
+
+          TITLE=$(python3 -c "import json, os; print(json.load(open(f'poems/{os.environ[\"SLUG\"]}/poem.json', encoding='utf-8'))['title'])")
+          ASSETS=(
+            "out/$SLUG/${SLUG}_1080p.mp4"
+            "out/$SLUG/${SLUG}_timings.json"
+          )
+          if [ -f "out/$SLUG/${SLUG}_verses.srt" ]; then
+            ASSETS+=("out/$SLUG/${SLUG}_verses.srt")
+          fi
+          for png in out/"$SLUG"/previews/*.png; do
+            [ -f "$png" ] && ASSETS+=("$png")
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE (1080p)" --notes-file "out/$SLUG/release_notes.md"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TITLE (1080p)" \
+              --notes-file "out/$SLUG/release_notes.md"
+          fi

@@ -39,13 +39,6 @@ WIDTH = 1920
 HEIGHT = 1080
 FONT_FAMILY = "Scheherazade New"
 TEXT_COLOR_RGB = (242, 236, 225)  # #F2ECE1 warm ivory
-TITLE_TEXT = "معلّقة لبيد بن ربيعة العامري"
-
-BG_DARKEN = {
-    1: 0.50,  # bg1.jpg (verses 1–21)
-    2: 0.55,  # bg2.jpg (verses 22–53)
-    3: 0.30,  # bg3.jpg (verses 54–88)
-}
 
 
 def verify_font_installed(family_name: str) -> None:
@@ -185,11 +178,11 @@ def prepare_background(img_path: Path, darken_alpha: float, title_layer: Image.I
     return np.asarray(base_rgba.convert("RGB"), dtype=np.uint8)
 
 
-def build_title_layer() -> Image.Image:
+def build_title_layer(title_text: str) -> Image.Image:
     """Create the quiet persistent header layer for the top of the frame."""
     canvas = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     title_img = render_pango_text_rgba(
-        TITLE_TEXT,
+        title_text,
         font_size_px=34,
         color_rgb=TEXT_COLOR_RGB,
         opacity=0.60,
@@ -270,12 +263,13 @@ def composite_frame(bg_rgb: np.ndarray, ov_rgb: np.ndarray, ov_alpha: np.ndarray
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render Mu'allaqat Labid video via PangoCairo + FFmpeg.")
-    parser.add_argument("--timings", type=Path, default=Path("out/timings.json"))
-    parser.add_argument("--audio", type=Path, default=Path("assets/audio.opus"))
-    parser.add_argument("--assets-dir", type=Path, default=Path("assets"))
-    parser.add_argument("--out-video", type=Path, default=Path("out/labid_muallaqah_1080p.mp4"))
-    parser.add_argument("--preview-dir", type=Path, default=Path("out/previews"))
+    parser = argparse.ArgumentParser(description="Render a Mu'allaqah 1080p video via PangoCairo + FFmpeg.")
+    parser.add_argument("--poem", type=str, default="labid", help="Poem slug under poems/<slug>/")
+    parser.add_argument("--poems-dir", type=Path, default=Path("poems"))
+    parser.add_argument("--timings", type=Path, default=None)
+    parser.add_argument("--audio", type=Path, default=None)
+    parser.add_argument("--out-video", type=Path, default=None)
+    parser.add_argument("--preview-dir", type=Path, default=None)
     parser.add_argument("--fps", type=int, default=24, choices=[15, 24])
     parser.add_argument("--crf", type=int, default=25)
     parser.add_argument("--fade-sec", type=float, default=0.5)
@@ -284,63 +278,81 @@ def main() -> None:
 
     verify_font_installed(FONT_FAMILY)
 
-    data = json.loads(args.timings.read_text(encoding="utf-8"))
+    poem_dir = args.poems_dir / args.poem
+    manifest_path = poem_dir / "poem.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(f"Poem manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    out_dir = Path("out") / args.poem
+    timings_path = args.timings or (out_dir / "timings.json")
+    audio_path = args.audio or (poem_dir / manifest.get("audio", "audio.opus"))
+    out_video = args.out_video or (out_dir / f"{args.poem}_1080p.mp4")
+    preview_dir = args.preview_dir or (out_dir / "previews")
+
+    data = json.loads(timings_path.read_text(encoding="utf-8"))
     verses: List[dict] = data["verses"]
     total_verses = len(verses)
     duration = float(data["duration"])
+    title_text = manifest.get("title") or data.get("title") or args.poem
+    sections: List[dict] = manifest.get("sections", [])
+    if not sections:
+        raise ValueError(f"No sections defined in {manifest_path}")
+
     fps = args.fps
     total_frames = int(math.ceil(duration * fps))
 
-    args.out_video.parent.mkdir(parents=True, exist_ok=True)
-    args.preview_dir.mkdir(parents=True, exist_ok=True)
+    out_video.parent.mkdir(parents=True, exist_ok=True)
+    preview_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"[render] Preparing 3 backgrounds and quiet header...", flush=True)
-    title_layer = build_title_layer()
+    print(f"[render:{args.poem}] Preparing {len(sections)} background(s) and quiet header...", flush=True)
+    title_layer = build_title_layer(title_text)
     bg_arrays: Dict[int, np.ndarray] = {}
     bg_bytes: Dict[int, bytes] = {}
-    for bg_id in (1, 2, 3):
-        bg_path = args.assets_dir / f"bg{bg_id}.jpg"
+    for bg_id, sec in enumerate(sections, 1):
+        bg_path = poem_dir / sec["bg"]
         if not bg_path.exists():
             raise FileNotFoundError(f"Missing background image: {bg_path}")
-        bg_arrays[bg_id] = prepare_background(bg_path, BG_DARKEN[bg_id], title_layer)
+        darken = float(sec.get("darken", 0.50))
+        bg_arrays[bg_id] = prepare_background(bg_path, darken, title_layer)
         bg_bytes[bg_id] = bg_arrays[bg_id].tobytes()
 
-    # Determine background crossfade transition midpoints (between verse 21->22 and 53->54)
-    t_bg1_to_2: Optional[float] = None
-    t_bg2_to_3: Optional[float] = None
+    # Determine background crossfade transition midpoints between any adjacent sections
+    transitions: List[Tuple[float, int, int]] = []
     for i in range(total_verses - 1):
-        if verses[i]["bg"] == 1 and verses[i + 1]["bg"] == 2:
-            t_bg1_to_2 = 0.5 * (verses[i]["end"] + verses[i + 1]["start"])
-        elif verses[i]["bg"] == 2 and verses[i + 1]["bg"] == 3:
-            t_bg2_to_3 = 0.5 * (verses[i]["end"] + verses[i + 1]["start"])
+        b_cur = int(verses[i].get("bg", 1))
+        b_nxt = int(verses[i + 1].get("bg", 1))
+        if b_cur != b_nxt:
+            t_mid = 0.5 * (verses[i]["end"] + verses[i + 1]["start"])
+            transitions.append((t_mid, b_cur, b_nxt))
 
     half_xf = args.bg_xfade_sec / 2.0
 
     def get_bg_state(t: float) -> Tuple[int, Optional[Tuple[int, int, float]]]:
         """Return (static_bg_id, None) or (0, (bg_from, bg_to, blend_alpha))."""
-        if t_bg1_to_2 is not None and (t_bg1_to_2 - half_xf) < t < (t_bg1_to_2 + half_xf):
-            a = smoothstep((t - (t_bg1_to_2 - half_xf)) / args.bg_xfade_sec)
-            return 0, (1, 2, a)
-        if t_bg2_to_3 is not None and (t_bg2_to_3 - half_xf) < t < (t_bg2_to_3 + half_xf):
-            a = smoothstep((t - (t_bg2_to_3 - half_xf)) / args.bg_xfade_sec)
-            return 0, (2, 3, a)
-        if t_bg2_to_3 is not None and t >= t_bg2_to_3 + half_xf:
-            return 3, None
-        if t_bg1_to_2 is not None and t >= t_bg1_to_2 + half_xf:
-            return 2, None
-        return 1, None
+        for t_mid, b_from, b_to in transitions:
+            if (t_mid - half_xf) < t < (t_mid + half_xf):
+                a = smoothstep((t - (t_mid - half_xf)) / args.bg_xfade_sec)
+                return 0, (b_from, b_to, a)
+        cur_bg = int(verses[0].get("bg", 1)) if verses else 1
+        for t_mid, _b_from, b_to in transitions:
+            if t >= t_mid + half_xf:
+                cur_bg = b_to
+        return cur_bg, None
 
-    # Save 3 visual preview PNGs (one per background section) for quick QA
-    for sample_idx in (1, 36, 75):
-        v_match = next((v for v in verses if v["index"] == sample_idx), None)
-        if v_match:
-            ov_rgb, ov_alpha = build_verse_overlay(
-                v_match["hemistich1"], v_match["hemistich2"], v_match["index"], total_verses
-            )
-            frame_rgb = composite_frame(bg_arrays[v_match["bg"]], ov_rgb, ov_alpha, 1.0)
-            out_png = args.preview_dir / f"preview_v{sample_idx:02d}.png"
-            Image.fromarray(frame_rgb, mode="RGB").save(out_png)
-            print(f"[render] Saved preview frame: {out_png}", flush=True)
+    # Save 1 visual preview PNG per section (middle verse of each section, or verse 1 for section 1)
+    for bg_id, sec in enumerate(sections, 1):
+        sec_verses = [v for v in verses if int(v.get("bg", 1)) == bg_id]
+        if not sec_verses:
+            continue
+        v_match = sec_verses[0] if bg_id == 1 else sec_verses[len(sec_verses) // 2]
+        ov_rgb, ov_alpha = build_verse_overlay(
+            v_match["hemistich1"], v_match["hemistich2"], v_match["index"], total_verses
+        )
+        frame_rgb = composite_frame(bg_arrays[bg_id], ov_rgb, ov_alpha, 1.0)
+        out_png = preview_dir / f"preview_s{bg_id}_v{v_match['index']:02d}.png"
+        Image.fromarray(frame_rgb, mode="RGB").save(out_png)
+        print(f"[render:{args.poem}] Saved preview frame: {out_png}", flush=True)
 
     # Launch FFmpeg encoding pipeline
     ffmpeg_cmd = [
@@ -352,7 +364,7 @@ def main() -> None:
         "-s", f"{WIDTH}x{HEIGHT}",
         "-r", str(fps),
         "-i", "pipe:0",
-        "-i", str(args.audio),
+        "-i", str(audio_path),
         "-c:v", "libx264",
         "-preset", "medium",
         "-tune", "stillimage",
@@ -362,7 +374,7 @@ def main() -> None:
         "-b:a", "128k",
         "-shortest",
         "-movflags", "+faststart",
-        str(args.out_video),
+        str(out_video),
     ]
     print(f"[render] Starting FFmpeg ({total_frames} frames @ {fps}fps, CRF={args.crf}, -tune stillimage)...", flush=True)
     proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
@@ -457,8 +469,8 @@ def main() -> None:
     if ret != 0:
         raise RuntimeError(f"FFmpeg exited with status {ret}")
 
-    size_mb = args.out_video.stat().st_size / (1024 * 1024)
-    print(f"[render] Done! Video saved to {args.out_video} ({size_mb:.2f} MB)", flush=True)
+    size_mb = out_video.stat().st_size / (1024 * 1024)
+    print(f"[render:{args.poem}] Done! Video saved to {out_video} ({size_mb:.2f} MB)", flush=True)
 
 
 if __name__ == "__main__":
