@@ -1,0 +1,201 @@
+name: Render Explained Mu'allaqah (v2 Split-Screen 1080p)
+
+on:
+  workflow_dispatch:
+    inputs:
+      poem:
+        description: "Poem slug under poems/<slug>/ (e.g. labid)"
+        required: true
+        default: "labid"
+        type: string
+      fps:
+        description: "Video frame rate (10 or 15)"
+        required: false
+        default: "15"
+        type: choice
+        options:
+          - "15"
+          - "10"
+      crf:
+        description: "FFmpeg H.264 CRF (25-27 recommended)"
+        required: false
+        default: "26"
+        type: choice
+        options:
+          - "25"
+          - "26"
+          - "27"
+      publish_release:
+        description: "Create or update a separate GitHub Release (v2-explained)"
+        required: false
+        default: true
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - "poems/**/explanations.txt"
+      - "scripts/render_explained.py"
+      - ".github/workflows/render-explained.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-explained-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Resolve target poem slug
+        id: target
+        run: |
+          if [ -n "${{ inputs.poem }}" ]; then
+            SLUG="${{ inputs.poem }}"
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -E '^poems/[^/]+/explanations\.txt$' | cut -d/ -f2 | head -n1 || true)
+            SLUG="${CHANGED:-labid}"
+          fi
+          echo "slug=$SLUG" >> "$GITHUB_OUTPUT"
+          echo "Target poem slug: $SLUG"
+          test -f "poems/$SLUG/poem.json"
+          test -f "poems/$SLUG/explanations.txt"
+
+      - name: Install FFmpeg, PangoCairo (HarfBuzz/FriBidi), and system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            fontconfig \
+            curl \
+            python3-pip \
+            python3-gi \
+            python3-gi-cairo \
+            python3-cairo \
+            gir1.2-pango-1.0 \
+            gir1.2-pangocairo-1.0 \
+            libharfbuzz0b \
+            libfribidi0
+
+      - name: Install Scheherazade New font (Google Fonts)
+        run: |
+          sudo mkdir -p /usr/local/share/fonts/scheherazade-new
+          sudo curl -fsSL -o /usr/local/share/fonts/scheherazade-new/ScheherazadeNew-Regular.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf"
+          sudo curl -fsSL -o /usr/local/share/fonts/scheherazade-new/ScheherazadeNew-Bold.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Bold.ttf"
+          sudo fc-cache -fv
+          fc-list : family | grep -Fx "Scheherazade New"
+
+      - name: Install lightweight Python packages (Pillow + NumPy)
+        run: |
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            pillow \
+            numpy
+
+      - name: Fetch approved timings.json from repo or v1 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SLUG="${{ steps.target.outputs.slug }}"
+          OUT_DIR="out/${SLUG}-explained"
+          mkdir -p "$OUT_DIR"
+          if [ -f "poems/$SLUG/timings.json" ]; then
+            echo "Using poems/$SLUG/timings.json from repository."
+            cp "poems/$SLUG/timings.json" "$OUT_DIR/timings.json"
+          else
+            echo "Downloading ${SLUG}_timings.json from GitHub Release poem-$SLUG..."
+            gh release download "poem-$SLUG" \
+              --pattern "${SLUG}_timings.json" \
+              --output "$OUT_DIR/timings.json" \
+              --clobber
+          fi
+          test -s "$OUT_DIR/timings.json"
+          ls -lh "$OUT_DIR/timings.json"
+
+      - name: Render v2 Explained Split-Screen 1080p video (FFmpeg -tune stillimage)
+        run: |
+          SLUG="${{ steps.target.outputs.slug }}"
+          OUT_DIR="out/${SLUG}-explained"
+          python3 scripts/render_explained.py \
+            --poem "$SLUG" \
+            --timings "$OUT_DIR/timings.json" \
+            --explanations "poems/$SLUG/explanations.txt" \
+            --out-video "$OUT_DIR/${SLUG}-muallaqah-explained.mp4" \
+            --preview-dir "$OUT_DIR/previews" \
+            --fps "${{ inputs.fps || '15' }}" \
+            --crf "${{ inputs.crf || '26' }}" \
+            --fade-sec 0.4 \
+            --bg-xfade-sec 1.5
+          ls -lh "$OUT_DIR/" "$OUT_DIR/previews/"
+
+      - name: Upload explained video and previews as Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.target.outputs.slug }}-muallaqah-explained
+          path: |
+            out/${{ steps.target.outputs.slug }}-explained/${{ steps.target.outputs.slug }}-muallaqah-explained.mp4
+            out/${{ steps.target.outputs.slug }}-explained/previews/*.png
+            poems/${{ steps.target.outputs.slug }}/explanations.txt
+          retention-days: 14
+
+      - name: Publish independent GitHub Release (v2-explained)
+        if: ${{ github.event_name == 'push' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLUG: ${{ steps.target.outputs.slug }}
+          FPS: ${{ inputs.fps || '15' }}
+          CRF: ${{ inputs.crf || '26' }}
+        run: |
+          OUT_DIR="out/${SLUG}-explained"
+          if [ "$SLUG" = "labid" ]; then
+            TAG="v2-explained"
+          else
+            TAG="v2-explained-$SLUG"
+          fi
+
+          python3 - <<'PY' > "$OUT_DIR/release_notes.md"
+          import json, os
+          from pathlib import Path
+
+          slug = os.environ["SLUG"]
+          fps = os.environ["FPS"]
+          crf = os.environ["CRF"]
+          out_dir = Path(f"out/{slug}-explained")
+          m = json.loads(Path(f"poems/{slug}/poem.json").read_text(encoding="utf-8"))
+          t = json.loads((out_dir / "timings.json").read_text(encoding="utf-8"))
+          vid = out_dir / f"{slug}-muallaqah-explained.mp4"
+          size_mb = vid.stat().st_size / (1024 * 1024)
+
+          print(f"## {m['title']} — الإصدار الثاني المشروح (v2)")
+          print()
+          print(f"- **الشاعر:** {m.get('poet', '')}")
+          print(f"- **الرواية:** {m.get('narration', '')}")
+          print(f"- **عدد الأبيات:** {t['verse_count']} بيتًا مشروحًا")
+          print(f"- **المدة:** {int(t['duration'] // 60):02d}:{int(t['duration'] % 60):02d}")
+          print(f"- **حجم الفيديو:** {size_mb:.2f} MB")
+          print(f"- **المواصفات:** 1920×1080 مقسومة الشاشة (أبيات يمينًا + شرح يسارًا) · H.264 `-tune stillimage` ({fps}fps, CRF {crf}) · خط `Scheherazade New` عبر `PangoCairo`")
+          PY
+
+          TITLE=$(python3 -c "import json, os; print(json.load(open(f'poems/{os.environ[\"SLUG\"]}/poem.json', encoding='utf-8'))['title'])")
+          ASSETS=(
+            "$OUT_DIR/${SLUG}-muallaqah-explained.mp4"
+            "poems/$SLUG/explanations.txt"
+          )
+          for png in "$OUT_DIR"/previews/*.png; do
+            [ -f "$png" ] && ASSETS+=("$png")
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE — الإصدار المشروح (v2)" --notes-file "$OUT_DIR/release_notes.md"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TITLE — الإصدار المشروح (v2)" \
+              --notes-file "$OUT_DIR/release_notes.md"
+          fi
