@@ -51,7 +51,9 @@ class Verse:
 
     @property
     def full_text(self) -> str:
-        return f"{self.hemistich1} {self.hemistich2}"
+        if self.hemistich2:
+            return f"{self.hemistich1} {self.hemistich2}"
+        return self.hemistich1
 
     @property
     def norm(self) -> str:
@@ -72,12 +74,18 @@ def parse_verses(path: Path, sections: Optional[List[dict]] = None) -> List[Vers
         line = raw.strip()
         if not line:
             continue
-        m = re.match(r"^(\d+)\.\s*(.+?)\s*\|\s*(.+)$", line)
-        if not m:
-            raise ValueError(f"Malformed verse line {line_no}: {line!r}")
-        idx = int(m.group(1))
-        h1 = m.group(2).strip()
-        h2 = m.group(3).strip()
+        m_pair = re.match(r"^(\d+)\.\s*(.+?)\s*\|\s*(.+)$", line)
+        if m_pair:
+            idx = int(m_pair.group(1))
+            h1 = m_pair.group(2).strip()
+            h2 = m_pair.group(3).strip()
+        else:
+            m_single = re.match(r"^(\d+)\.\s*(.+)$", line)
+            if not m_single:
+                raise ValueError(f"Malformed verse line {line_no}: {line!r}")
+            idx = int(m_single.group(1))
+            h1 = m_single.group(2).strip()
+            h2 = ""
         verses.append(Verse(index=idx, hemistich1=h1, hemistich2=h2, bg=bg_for_verse(idx, sections)))
     if not verses:
         raise ValueError(f"No verses found in {path}")
@@ -375,27 +383,204 @@ def format_srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def format_mmss(seconds: float) -> str:
+    s_total = max(0, int(round(seconds)))
+    return f"{s_total // 60:02d}:{s_total % 60:02d}"
+
+
 def write_srt(timings: List[dict], path: Path) -> None:
     blocks = []
     for item in timings:
-        blocks.append(
-            f"{item['index']}\n"
-            f"{format_srt_time(item['start'])} --> {format_srt_time(item['end'])}\n"
-            f"{item['hemistich1']}\n"
-            f"{item['hemistich2']}\n"
-        )
+        lines = [
+            str(item["index"]),
+            f"{format_srt_time(item['start'])} --> {format_srt_time(item['end'])}",
+            item["hemistich1"],
+        ]
+        if item.get("hemistich2"):
+            lines.append(item["hemistich2"])
+        blocks.append("\n".join(lines) + "\n")
     path.write_text("\n".join(blocks), encoding="utf-8")
 
 
+def _extract_asr_window(
+    asr_words: List[Tuple[str, float, float]],
+    t_start: float,
+    t_end: float,
+    pad: float = 0.25,
+) -> str:
+    picked = [w for w, ws, we in asr_words if we >= t_start - pad and ws <= t_end + pad]
+    return " ".join(picked)
+
+
+def _find_best_global_match(
+    verse_norm: str,
+    asr_words: List[Tuple[str, float, float]],
+) -> Tuple[float, float, str]:
+    """Search full ASR stream for best fuzzy match of a verse (detects out-of-order / transposed reading)."""
+    if not verse_norm or not asr_words:
+        return 0.0, 0.0, ""
+    try:
+        from rapidfuzz import fuzz
+        score_fn = lambda a, b: fuzz.ratio(a, b) / 100.0
+    except ImportError:
+        import difflib
+        score_fn = lambda a, b: difflib.SequenceMatcher(None, a, b).ratio()
+
+    target_len = len(verse_norm)
+    best_score = 0.0
+    best_time = 0.0
+    best_text = ""
+
+    n_words = len(asr_words)
+    for i in range(n_words):
+        buf = []
+        char_len = 0
+        for j in range(i, min(n_words, i + 10)):
+            buf.append(asr_words[j][0])
+            char_len += len(asr_words[j][0])
+            if char_len >= target_len * 0.65:
+                cand = "".join(buf)
+                sc = score_fn(verse_norm, cand)
+                if sc > best_score:
+                    best_score = sc
+                    best_time = asr_words[i][1]
+                    best_text = " ".join(buf)
+            if char_len >= target_len * 1.45:
+                break
+    return best_score, best_time, best_text
+
+
+def write_audit_report(
+    manifest: dict,
+    aligned: List[dict],
+    asr_words: List[Tuple[str, float, float]],
+    duration: float,
+    model_size: str,
+    out_path: Path,
+) -> None:
+    """Generate a comprehensive Arabic Markdown audit report comparing verses.txt with ASR transcription."""
+    total = len(aligned)
+    avg_conf = sum(v["confidence"] for v in aligned) / max(1, total)
+    high_cnt = sum(1 for v in aligned if v["confidence"] >= 0.60)
+    mid_cnt = sum(1 for v in aligned if 0.35 <= v["confidence"] < 0.60)
+    low_cnt = sum(1 for v in aligned if v["confidence"] < 0.35)
+
+    possibly_skipped = []
+    possibly_reordered = []
+    low_or_divergent = []
+
+    for v in aligned:
+        text = v["hemistich1"] + (f" | {v['hemistich2']}" if v.get("hemistich2") else "")
+        norm = normalize_arabic(text)
+        heard = _extract_asr_window(asr_words, v["start"], v["end"])
+        v["asr_heard"] = heard
+        conf = float(v["confidence"])
+
+        if conf < 0.50:
+            # Check if this verse appears elsewhere in the audio (reordering / transposition)
+            g_score, g_time, g_text = _find_best_global_match(norm, asr_words)
+            time_diff = abs(g_time - v["start"])
+            if g_score >= 0.68 and time_diff > 12.0:
+                possibly_reordered.append((v, text, heard, g_score, g_time, g_text))
+            elif conf < 0.25:
+                possibly_skipped.append((v, text, heard, g_score, g_time))
+            else:
+                low_or_divergent.append((v, text, heard))
+
+    lines = [
+        f"# تقرير مطابقة المنطوق للمكتوب — {manifest.get('title', '')}",
+        "",
+        f"- **الشاعر:** {manifest.get('poet', '')}",
+        f"- **المدة الصوتية:** `{format_mmss(duration)}` ({duration:.1f} ثانية)",
+        f"- **نموذج التفريغ والمحاذاة:** `faster-whisper ({model_size})`",
+        f"- **عدد الأشطر/الأبيات في `verses.txt`:** {total}",
+        f"- **عدد الكلمات المفرّغة من الصوت (ASR):** {len(asr_words)}",
+        f"- **متوسط ثقة المحاذاة:** **{avg_conf * 100:.1f}%**",
+        f"- **التوزيع:** ثقة عالية (≥60%): **{high_cnt}** · متوسطة (35%–59%): **{mid_cnt}** · منخفضة (<35%): **{low_cnt}**",
+        "",
+        "---",
+        "",
+        "## 1. أبيات/أشطر يُحتمل أن الملقي لم يقرأها (ثقة < 25%)",
+        "",
+    ]
+
+    if possibly_skipped:
+        lines.append("| # | الطابع الزمني | الثقة | النص في `verses.txt` | ما سُمع في الموضع (ASR) |")
+        lines.append("| :---: | :---: | :---: | :--- | :--- |")
+        for v, text, heard, _gs, _gt in possibly_skipped:
+            lines.append(
+                f"| {v['index']} | `{format_mmss(v['start'])}–{format_mmss(v['end'])}` | {v['confidence']*100:.0f}% | {text} | {heard or '*(صمت / غير متطابق)*'} |"
+            )
+    else:
+        lines.append("لا توجد أبيات محذوفة بوضوح (جميع الأبيات تجاوزت عتبة 25% أو ظهرت في مواضع أخرى).")
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 2. مواضع يُحتمل فيها تقديم أو تأخير في الترتيب",
+        "",
+    ])
+
+    if possibly_reordered:
+        lines.append("| # | الموضع المتوقع | الموضع المقترح في الصوت | تشابه الموضع الآخر | النص في `verses.txt` | ما سُمع هناك |")
+        lines.append("| :---: | :---: | :---: | :---: | :--- | :--- |")
+        for v, text, _heard, g_score, g_time, g_text in possibly_reordered:
+            lines.append(
+                f"| {v['index']} | `{format_mmss(v['start'])}` | **`{format_mmss(g_time)}`** | {g_score*100:.0f}% | {text} | {g_text} |"
+            )
+    else:
+        lines.append("لم يُرصد تقديم أو تأخير ظاهر في ترتيب الأبيات.")
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "## 3. مواضع ذات ثقة منخفضة أو اختلاف لفظي ظاهر (25%–49%)",
+        "",
+    ])
+
+    if low_or_divergent:
+        lines.append("| # | الطابع الزمني | الثقة | النص في `verses.txt` | ما سُمع في الصوت (ASR) |")
+        lines.append("| :---: | :---: | :---: | :--- | :--- |")
+        for v, text, heard in low_or_divergent:
+            lines.append(
+                f"| {v['index']} | `{format_mmss(v['start'])}–{format_mmss(v['end'])}` | {v['confidence']*100:.0f}% | {text} | {heard or '*(غير واضح)*'} |"
+            )
+    else:
+        lines.append("لا توجد مواضع في النطاق 25%–49%.")
+
+    lines.extend([
+        "",
+        "---",
+        "",
+        "<details>",
+        "<summary>الجدول الكامل لجميع الأبيات ومواقيتها (اضغط للفتح)</summary>",
+        "",
+        "| # | البداية | النهاية | الثقة | النص |",
+        "| :---: | :---: | :---: | :---: | :--- |",
+    ])
+    for v in aligned:
+        text = v["hemistich1"] + (f" | {v['hemistich2']}" if v.get("hemistich2") else "")
+        lines.append(
+            f"| {v['index']} | `{format_mmss(v['start'])}` | `{format_mmss(v['end'])}` | {v['confidence']*100:.0f}% | {text} |"
+        )
+    lines.extend(["", "</details>", ""])
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Align Mu'allaqat verses with audio recitation.")
+    parser = argparse.ArgumentParser(description="Align Arabic poetry verses with audio recitation.")
     parser.add_argument("--poem", type=str, default="labid", help="Poem slug under poems/<slug>/")
     parser.add_argument("--poems-dir", type=Path, default=Path("poems"))
     parser.add_argument("--verses", type=Path, default=None)
     parser.add_argument("--audio", type=Path, default=None)
     parser.add_argument("--out-json", type=Path, default=None)
     parser.add_argument("--out-srt", type=Path, default=None)
-    parser.add_argument("--model", type=str, default="medium", help="faster-whisper model (small, medium, etc.)")
+    parser.add_argument("--out-audit", type=Path, default=None, help="Optional path to write audit.md")
+    parser.add_argument("--model", type=str, default="medium", help="faster-whisper model (small, medium, large-v3)")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 4)
     args = parser.parse_args()
 
@@ -419,9 +604,13 @@ def main() -> None:
     duration = get_audio_duration(audio_path)
     print(f"[align:{args.poem}] Loaded {len(verses)} verses; audio duration = {duration:.2f}s", flush=True)
 
-    initial_prompt = " ".join(v.full_text for v in verses[:4])
+    initial_prompt = " ".join(v.full_text for v in verses[:6])
     asr_words = transcribe_words(audio_path, args.model, args.threads, initial_prompt)
     aligned = align_verses_to_words(verses, asr_words, duration)
+
+    if args.out_audit:
+        write_audit_report(manifest, aligned, asr_words, duration, args.model, args.out_audit)
+        print(f"[align:{args.poem}] Saved audit report to {args.out_audit}", flush=True)
 
     payload = {
         "slug": manifest.get("slug", args.poem),

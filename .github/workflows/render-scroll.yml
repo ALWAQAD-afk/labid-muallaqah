@@ -1,0 +1,210 @@
+name: Render Scroll Poem (8mm Vertical Scroll)
+
+on:
+  workflow_dispatch:
+    inputs:
+      poem_id:
+        description: "Poem slug under poems/<poem_id>/ (default: rubah)"
+        required: true
+        default: "rubah"
+        type: string
+      preview_seconds:
+        description: "Preview duration in seconds (30 for quick test; 0 for full poem)"
+        required: false
+        default: "30"
+        type: string
+      use_echo_audio:
+        description: "Use echo version from poem.json audio_sources.echo instead of clean audio"
+        required: false
+        default: false
+        type: boolean
+      whisper_model:
+        description: "faster-whisper model for forced alignment & audit"
+        required: false
+        default: "medium"
+        type: choice
+        options:
+          - medium
+          - large-v3
+          - small
+      verse_font:
+        description: "Arabic font family for verses (leave empty to use poem.json default)"
+        required: false
+        default: ""
+        type: string
+      skip_align:
+        description: "Skip Whisper alignment and use poems/<poem_id>/timings.json if present"
+        required: false
+        default: false
+        type: boolean
+      publish_release:
+        description: "Publish output to GitHub Releases"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  render-scroll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate poem directory
+        run: |
+          POEM="${{ inputs.poem_id }}"
+          test -f "poems/$POEM/poem.json"
+          test -f "poems/$POEM/verses.txt"
+          echo "Target poem_id: $POEM (preview_seconds=${{ inputs.preview_seconds }}, use_echo_audio=${{ inputs.use_echo_audio }})"
+
+      - name: Install FFmpeg, PangoCairo (HarfBuzz/FriBidi), and system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg \
+            fontconfig \
+            curl \
+            python3-pip \
+            python3-gi \
+            python3-gi-cairo \
+            python3-cairo \
+            gir1.2-pango-1.0 \
+            gir1.2-pangocairo-1.0 \
+            libharfbuzz0b \
+            libfribidi0
+
+      - name: Install bundled Arabic fonts (Aref Ruqaa, Amiri, Scheherazade New)
+        run: |
+          sudo mkdir -p /usr/local/share/fonts/custom-arabic
+          cp fonts/*.ttf /usr/local/share/fonts/custom-arabic/ 2>/dev/null || true
+          # Also ensure Scheherazade New is available if requested
+          sudo curl -fsSL -o /usr/local/share/fonts/custom-arabic/ScheherazadeNew-Regular.ttf \
+            "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf"
+          sudo fc-cache -fv
+          fc-list : family | grep -E "Aref Ruqaa|Amiri|Scheherazade New" | sort -u
+
+      - name: Cache Whisper models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-whisper-${{ inputs.whisper_model || 'medium' }}
+
+      - name: Install Python packages
+        run: |
+          python3 -m pip install --break-system-packages --no-cache-dir \
+            faster-whisper \
+            rapidfuzz \
+            pillow \
+            numpy \
+            yt-dlp
+
+      - name: Resolve audio source (clean vs echo)
+        id: audio
+        run: |
+          POEM="${{ inputs.poem_id }}"
+          mkdir -p "out/$POEM"
+          if [ "${{ inputs.use_echo_audio }}" = "true" ]; then
+            ECHO_URL=$(python3 -c "import json; m=json.load(open('poems/$POEM/poem.json', encoding='utf-8')); print(m.get('audio_sources', {}).get('echo', ''))")
+            if [ -z "$ECHO_URL" ]; then
+              echo "No echo audio URL configured in poems/$POEM/poem.json"
+              exit 1
+            fi
+            echo "Downloading echo audio from $ECHO_URL..."
+            yt-dlp -x --audio-format opus -o "out/$POEM/audio_echo.%(ext)s" "$ECHO_URL"
+            AUDIO_PATH=$(ls out/"$POEM"/audio_echo.* | head -n1)
+          else
+            AUDIO_PATH="poems/$POEM/$(python3 -c "import json; print(json.load(open('poems/$POEM/poem.json', encoding='utf-8')).get('audio', 'audio.opus'))")"
+            if [ ! -f "$AUDIO_PATH" ]; then
+              CLEAN_URL=$(python3 -c "import json; m=json.load(open('poems/$POEM/poem.json', encoding='utf-8')); print(m.get('audio_sources', {}).get('clean', ''))")
+              echo "Downloading clean audio from $CLEAN_URL..."
+              yt-dlp -x --audio-format opus -o "out/$POEM/audio_clean.%(ext)s" "$CLEAN_URL"
+              AUDIO_PATH=$(ls out/"$POEM"/audio_clean.* | head -n1)
+            fi
+          fi
+          echo "path=$AUDIO_PATH" >> "$GITHUB_OUTPUT"
+          ls -lh "$AUDIO_PATH"
+
+      - name: Forced alignment & audit report (timings.json + verses.srt + audit.md)
+        run: |
+          POEM="${{ inputs.poem_id }}"
+          AUDIO_PATH="${{ steps.audio.outputs.path }}"
+          if [ "${{ inputs.skip_align }}" = "true" ] && [ -f "poems/$POEM/timings.json" ]; then
+            echo "Using pre-approved poems/$POEM/timings.json"
+            cp "poems/$POEM/timings.json" "out/$POEM/timings.json"
+          else
+            python3 scripts/align.py \
+              --poem "$POEM" \
+              --audio "$AUDIO_PATH" \
+              --model "${{ inputs.whisper_model || 'medium' }}" \
+              --out-audit "out/$POEM/audit.md"
+          fi
+
+      - name: Render 8mm vertical-scroll video
+        run: |
+          POEM="${{ inputs.poem_id }}"
+          AUDIO_PATH="${{ steps.audio.outputs.path }}"
+          EXTRA_ARGS=()
+          if [ -n "${{ inputs.verse_font }}" ]; then
+            EXTRA_ARGS+=(--verse-font "${{ inputs.verse_font }}")
+          fi
+          python3 scripts/render_scroll.py \
+            --poem "$POEM" \
+            --audio "$AUDIO_PATH" \
+            --timings "out/$POEM/timings.json" \
+            --preview-seconds "${{ inputs.preview_seconds || '30' }}" \
+            --fps 24 \
+            --crf 20 \
+            "${EXTRA_ARGS[@]}"
+          ls -lh "out/$POEM/" "out/$POEM/previews/"
+
+      - name: Upload video, audit report, timings, SRT, and previews as Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.poem_id }}-scroll-${{ inputs.preview_seconds == '0' && 'full' || format('preview-{0}s', inputs.preview_seconds) }}
+          path: |
+            out/${{ inputs.poem_id }}/*.mp4
+            out/${{ inputs.poem_id }}/timings.json
+            out/${{ inputs.poem_id }}/verses.srt
+            out/${{ inputs.poem_id }}/audit.md
+            out/${{ inputs.poem_id }}/previews/*.png
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          POEM: ${{ inputs.poem_id }}
+          PREVIEW_SEC: ${{ inputs.preview_seconds || '30' }}
+        run: |
+          if [ "$PREVIEW_SEC" = "0" ]; then
+            TAG="scroll-$POEM"
+            LABEL="1080p Full"
+          else
+            TAG="scroll-$POEM-preview"
+            LABEL="Preview ${PREVIEW_SEC}s"
+          fi
+
+          MP4=$(ls out/"$POEM"/*.mp4 | head -n1)
+          TITLE=$(python3 -c "import json, os; m=json.load(open(f'poems/{os.environ[\"POEM\"]}/poem.json', encoding='utf-8')); print(m['title'] + ' — ' + m.get('poet', ''))")
+
+          ASSETS=("$MP4" "out/$POEM/timings.json")
+          [ -f "out/$POEM/verses.srt" ] && ASSETS+=("out/$POEM/verses.srt")
+          [ -f "out/$POEM/audit.md" ] && ASSETS+=("out/$POEM/audit.md")
+          for png in out/"$POEM"/previews/*.png; do
+            [ -f "$png" ] && ASSETS+=("$png")
+          done
+
+          NOTES="Automated 8mm vertical-scroll render ($LABEL) for \`$POEM\`."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE ($LABEL)" --notes "$NOTES"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TITLE ($LABEL)" \
+              --notes "$NOTES"
+          fi

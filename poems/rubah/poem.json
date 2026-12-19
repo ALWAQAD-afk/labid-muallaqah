@@ -1,0 +1,26 @@
+{
+  "slug": "rubah",
+  "title": "عَرَفْتَ بِالنَّصْرِيَّةِ المَنَازِلَا",
+  "poet": "رؤبة بن العجّاج",
+  "narration": "ديوان رؤبة (تحقيق وليم بن الورد)",
+  "opening": "عَرَفْتَ بِالنَّصْرِيَّةِ المَنَازِلَا",
+  "verse_count": 263,
+  "status": "ready",
+  "render_mode": "scroll",
+  "audio": "audio.opus",
+  "audio_sources": {
+    "clean": "https://www.youtube.com/watch?v=y0tiWspjwRo",
+    "echo": "https://www.youtube.com/watch?v=qcSqUpjYvdM"
+  },
+  "verses": "verses.txt",
+  "bg_video": "assets/bg.mp4",
+  "scroll_config": {
+    "title_font": "Aref Ruqaa",
+    "verse_font": "Amiri",
+    "text_color": "#E8E6DF",
+    "safe_x_min": 280,
+    "safe_x_max": 1640,
+    "line_spacing_px": 250,
+    "intro_fade_lead_sec": 1.2
+  }
+}

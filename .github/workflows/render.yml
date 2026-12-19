@@ -44,7 +44,9 @@ on:
       - main
     paths:
       - "poems/**"
-      - "scripts/**"
+      - "!poems/rubah/**"
+      - "scripts/align.py"
+      - "scripts/render.py"
       - ".github/workflows/render.yml"
 
 permissions:
