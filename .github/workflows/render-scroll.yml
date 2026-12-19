@@ -81,12 +81,15 @@ jobs:
       - name: Install bundled Arabic fonts (Aref Ruqaa, Amiri, Scheherazade New)
         run: |
           sudo mkdir -p /usr/local/share/fonts/custom-arabic
-          cp fonts/*.ttf /usr/local/share/fonts/custom-arabic/ 2>/dev/null || true
+          sudo cp -v fonts/*.ttf /usr/local/share/fonts/custom-arabic/
           # Also ensure Scheherazade New is available if requested
           sudo curl -fsSL -o /usr/local/share/fonts/custom-arabic/ScheherazadeNew-Regular.ttf \
             "https://github.com/google/fonts/raw/main/ofl/scheherazadenew/ScheherazadeNew-Regular.ttf"
+          sudo chmod 644 /usr/local/share/fonts/custom-arabic/*.ttf
           sudo fc-cache -fv
-          fc-list : family | grep -E "Aref Ruqaa|Amiri|Scheherazade New" | sort -u
+          fc-list : family | grep -Fx "Aref Ruqaa"
+          fc-list : family | grep -Fx "Amiri"
+          fc-list : family | grep -Fx "Scheherazade New"
 
       - name: Cache Whisper models
         uses: actions/cache@v4
@@ -163,6 +166,7 @@ jobs:
           ls -lh "out/$POEM/" "out/$POEM/previews/"
 
       - name: Upload video, audit report, timings, SRT, and previews as Artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.poem_id }}-scroll-${{ inputs.preview_seconds == '0' && 'full' || format('preview-{0}s', inputs.preview_seconds) }}
