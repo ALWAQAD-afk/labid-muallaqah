@@ -630,7 +630,7 @@ def main() -> None:
         "-map", audio_map,
         "-t", f"{render_duration:.3f}",
         "-c:v", "libx264",
-        "-preset", "medium",
+        "-preset", "fast",
         "-crf", str(args.crf),
         "-c:a", "aac",
         "-b:a", "192k",
