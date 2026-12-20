@@ -4,7 +4,7 @@
   "poet": "رؤبة بن العجّاج",
   "narration": "ديوان رؤبة (تحقيق وليم بن الورد)",
   "opening": "عَرَفْتَ بِالنَّصْرِيَّةِ المَنَازِلَا",
-  "verse_count": 263,
+  "verse_count": 267,
   "status": "ready",
   "render_mode": "scroll",
   "audio": "audio.opus",
@@ -21,6 +21,6 @@
     "safe_x_min": 280,
     "safe_x_max": 1640,
     "line_spacing_px": 250,
-    "intro_fade_lead_sec": 1.2
+    "intro_lead_sec": 3.0
   }
 }

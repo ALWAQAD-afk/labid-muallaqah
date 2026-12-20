@@ -32,8 +32,8 @@ on:
         required: false
         default: ""
         type: string
-      skip_align:
-        description: "Skip Whisper alignment and use poems/<poem_id>/timings.json if present"
+      force_align:
+        description: "Force re-running Whisper alignment even if poems/<poem_id>/timings.json exists"
         required: false
         default: false
         type: boolean
@@ -136,8 +136,8 @@ jobs:
         run: |
           POEM="${{ inputs.poem_id }}"
           AUDIO_PATH="${{ steps.audio.outputs.path }}"
-          if [ "${{ inputs.skip_align }}" = "true" ] && [ -f "poems/$POEM/timings.json" ]; then
-            echo "Using pre-approved poems/$POEM/timings.json"
+          if [ "${{ inputs.force_align }}" != "true" ] && [ -f "poems/$POEM/timings.json" ]; then
+            echo "Using saved poems/$POEM/timings.json (force_align=false; skipping align.py)."
             cp "poems/$POEM/timings.json" "out/$POEM/timings.json"
           else
             python3 scripts/align.py \

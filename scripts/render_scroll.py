@@ -203,15 +203,21 @@ def build_scroll_curve(
         if anchor_t[i] <= anchor_t[i - 1] + 0.05:
             anchor_t[i] = anchor_t[i - 1] + 0.05
 
-    # Extend anchors before verse 0 and after verse n-1 at natural pace
-    # At t = first_start - 1.5*median_step, line 0 is off-screen below (S ≈ -2.2)
+    first_start = float(verses[0]["start"]) if n > 0 else 3.0
+    # Keep verse 0 completely offscreen below (idx = -2.6) while the opening title card
+    # is displayed, then begin ascending smoothly ~1.0s before recitation starts so it
+    # reaches y_center right at anchor_t[0] with zero overlap against the title card.
+    entry_t = max(0.0, first_start - 1.0)
+    if entry_t >= anchor_t[0] - 0.5:
+        entry_t = anchor_t[0] - 2.2 * median_step
+
     ext_t = np.concatenate([
-        [anchor_t[0] - 3.0 * median_step],
+        [min(-1.0, entry_t - 1.0), entry_t],
         anchor_t,
         [anchor_t[-1] + 3.0 * median_step],
     ])
     ext_idx = np.concatenate([
-        [-3.0],
+        [-2.6, -2.6],
         anchor_idx,
         [float(n - 1) + 3.0],
     ])
@@ -376,12 +382,12 @@ def render_overlay_frame(
     """Populate RGBA overlay canvas for a single frame at time t."""
     canvas.fill(0)
 
-    # 1. Opening title card (holds gently, fades out smoothly before first line reaches center)
-    intro_fade_end = max(2.2, first_verse_start + 0.2)
-    intro_fade_start = max(0.8, intro_fade_end - 1.4)
+    # 1. Opening title card (holds cleanly during intro lead-in, fades out smoothly before first line enters)
+    intro_fade_end = max(1.8, first_verse_start - 0.15)
+    intro_fade_start = max(0.7, intro_fade_end - 1.0)
     if t < intro_fade_end:
-        if t < 0.6:
-            intro_alpha = smoothstep(t / 0.6)
+        if t < 0.55:
+            intro_alpha = smoothstep(t / 0.55)
         elif t > intro_fade_start:
             intro_alpha = 1.0 - smoothstep((t - intro_fade_start) / max(0.2, intro_fade_end - intro_fade_start))
         else:
@@ -483,6 +489,7 @@ def main() -> None:
     parser.add_argument("--out-video", type=Path, default=None)
     parser.add_argument("--preview-dir", type=Path, default=None)
     parser.add_argument("--preview-seconds", type=float, default=0.0, help="If >0, render only first N seconds")
+    parser.add_argument("--intro-lead-sec", type=float, default=None, help="Silent 8mm film intro lead-in before audio starts (seconds)")
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--crf", type=int, default=20)
     parser.add_argument("--verse-font", type=str, default=None, help="Override verse font family")
@@ -502,6 +509,7 @@ def main() -> None:
     safe_x_min = int(cfg.get("safe_x_min", 280))
     safe_x_max = int(cfg.get("safe_x_max", 1640))
     line_spacing_px = float(cfg.get("line_spacing_px", 260))
+    intro_lead_sec = float(args.intro_lead_sec if args.intro_lead_sec is not None else cfg.get("intro_lead_sec", 3.0))
     y_center = float(HEIGHT) * 0.50
 
     verify_font_installed(title_font)
@@ -518,8 +526,17 @@ def main() -> None:
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
     data = json.loads(timings_path.read_text(encoding="utf-8"))
-    verses: List[dict] = data["verses"]
-    full_duration = float(data["duration"])
+    raw_verses: List[dict] = data["verses"]
+
+    # Shift all verse timestamps by +intro_lead_sec to match the delayed audio
+    verses: List[dict] = []
+    for v in raw_verses:
+        vc = dict(v)
+        vc["start"] = float(v["start"]) + intro_lead_sec
+        vc["end"] = float(v["end"]) + intro_lead_sec
+        verses.append(vc)
+
+    full_duration = float(data["duration"]) + intro_lead_sec
     render_duration = min(full_duration, args.preview_seconds) if args.preview_seconds > 0 else full_duration
 
     suffix = f"_preview_{int(round(args.preview_seconds))}s" if args.preview_seconds > 0 else "_1080p"
@@ -529,11 +546,11 @@ def main() -> None:
 
     fps = args.fps
     total_frames = int(math.ceil(render_duration * fps))
-    first_verse_start = float(verses[0]["start"]) if verses else 2.5
+    first_verse_start = float(verses[0]["start"]) if verses else intro_lead_sec
 
     print(
         f"[render_scroll:{args.poem}] {len(verses)} lines, duration={render_duration:.2f}s "
-        f"({total_frames} frames @ {fps}fps), fonts=({title_font} / {verse_font})",
+        f"(intro_lead={intro_lead_sec:.1f}s, {total_frames} frames @ {fps}fps), fonts=({title_font} / {verse_font})",
         flush=True,
     )
 
@@ -559,12 +576,12 @@ def main() -> None:
     # Build smooth monotonic scroll curve over the render duration
     scroll_curve = build_scroll_curve(verses, total_frames, fps, line_spacing_px)
 
-    # Save 4 static preview PNGs (intro + early + mid + later in render window)
+    # Save 4 static preview PNGs (clean intro + early scroll + mid + late)
     preview_times = [
-        ("01_intro", min(1.0, render_duration * 0.1)),
-        ("02_start", min(max(first_verse_start + 1.5, 4.0), render_duration * 0.35)),
-        ("03_mid", render_duration * 0.55),
-        ("04_late", min(render_duration - 1.0, render_duration * 0.85)),
+        ("01_intro", min(1.2, max(0.6, intro_lead_sec * 0.45))),
+        ("02_start", min(first_verse_start + 3.5, render_duration * 0.35)),
+        ("03_mid", render_duration * 0.50),
+        ("04_late", min(render_duration - 2.0, render_duration * 0.85)),
     ]
     save_preview_frames(
         bg_video, preview_dir, preview_times, scroll_curve, fps,
@@ -577,12 +594,25 @@ def main() -> None:
     #         while keeping black borders & sprocket hole untouched
     #   [1:v] raw RGBA scrolling text overlay piped from Python
     #   overlay + unified light film grain (noise) over BOTH text and background!
-    filter_complex = (
-        f"[0:v]scale={WIDTH}:{HEIGHT}:flags=lanczos,"
-        f"eq=brightness=-0.10:contrast=1.06,format=rgba[bg];"
-        f"[bg][1:v]overlay=0:0:shortest=1:format=auto,"
-        f"noise=alls=7:allf=t+u,format=yuv420p[vout]"
-    )
+    #   [2:a:0] delayed by intro_lead_sec via adelay so title card plays over silent 8mm leader
+    delay_ms = int(round(intro_lead_sec * 1000))
+    if delay_ms > 0:
+        filter_complex = (
+            f"[0:v]scale={WIDTH}:{HEIGHT}:flags=lanczos,"
+            f"eq=brightness=-0.10:contrast=1.06,format=rgba[bg];"
+            f"[bg][1:v]overlay=0:0:shortest=1:format=auto,"
+            f"noise=alls=7:allf=t+u,format=yuv420p[vout];"
+            f"[2:a:0]adelay={delay_ms}:all=1[aout]"
+        )
+        audio_map = "[aout]"
+    else:
+        filter_complex = (
+            f"[0:v]scale={WIDTH}:{HEIGHT}:flags=lanczos,"
+            f"eq=brightness=-0.10:contrast=1.06,format=rgba[bg];"
+            f"[bg][1:v]overlay=0:0:shortest=1:format=auto,"
+            f"noise=alls=7:allf=t+u,format=yuv420p[vout]"
+        )
+        audio_map = "2:a:0"
 
     ffmpeg_cmd = [
         "ffmpeg", "-y",
@@ -597,7 +627,7 @@ def main() -> None:
         "-i", str(audio_path),
         "-filter_complex", filter_complex,
         "-map", "[vout]",
-        "-map", "2:a:0",
+        "-map", audio_map,
         "-t", f"{render_duration:.3f}",
         "-c:v", "libx264",
         "-preset", "medium",
